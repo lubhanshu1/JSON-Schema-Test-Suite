@@ -75,7 +75,10 @@ UNKNOWN_KEYWORD_TEST_CASES = {
 }
 
 
-def dialect_applies(compatibility: str | None, target: int) -> bool:
+def _parse_compatibility(compatibility: str | None) -> list[tuple[str | None, int]]:
+    if compatibility is not None and not isinstance(compatibility, str):
+        raise ValueError(f"Expected a compatibility string, got {compatibility!r}")
+
     constraints = []
     for constraint in (compatibility.split(",") if compatibility else []):
         match = re.fullmatch(r"(<=|=)?([0-9]+)", constraint)
@@ -90,7 +93,10 @@ def dialect_applies(compatibility: str | None, target: int) -> bool:
         if constraints and version <= constraints[-1][1]:
             raise ValueError(f"Compatibility constraints are out of order: {compatibility}")
         constraints.append((operator, version))
+    return constraints
 
+
+def _matches(constraints: list[tuple[str | None, int]], target: int) -> bool:
     is_valid = True
     for operator, version in constraints:
         if operator is None:
@@ -104,6 +110,22 @@ def dialect_applies(compatibility: str | None, target: int) -> bool:
             break
 
     return is_valid
+
+
+def dialect_applies(compatibility: str | None, target: int) -> bool:
+    return _matches(_parse_compatibility(compatibility), target)
+
+
+def applicable_dialects(compatibility: str | None) -> list[str] | None:
+    """Return None for invalid or unreleased cases, distinct from no matches."""
+    if compatibility == "9999":
+        return None
+    try:
+        constraints = _parse_compatibility(compatibility)
+    except ValueError:
+        # test_compatibility_syntax_is_valid reports the file and case.
+        return None
+    return [d for d in DIALECT_ORDER if _matches(constraints, int(d))]
 
 
 def collect(directory: Path, filename_filter: str | None = None):
@@ -503,13 +525,10 @@ class ValidationSuiteChecks(unittest.TestCase):
         """
         for path in self.test_files:
             for case in load_cases(path):
-                compat = case.get("compatibility", "")
-                if compat == "9999":
+                applicable = applicable_dialects(case.get("compatibility"))
+                if applicable is None:
                     continue
                 schema = case.get("schema", {})
-                applicable = [
-                    d for d in DIALECT_ORDER if dialect_applies(compat, int(d))
-                ]
                 for dialect in applicable:
                     if dialect not in DIALECT_VALIDATORS:
                         continue
@@ -584,16 +603,12 @@ class ValidationSuiteChecks(unittest.TestCase):
                     (path.name, case.get("description")), set(),
                 )
 
-                compat = case.get("compatibility", "")
-                if compat == "9999":
+                applicable = applicable_dialects(case.get("compatibility"))
+                if applicable is None:
                     continue
                 schemas = [
                     (None, case.get("schema", {})),
                     *case.get("externalSchemas", {}).items(),
-                ]
-
-                applicable = [
-                    d for d in DIALECT_ORDER if dialect_applies(compat, int(d))
                 ]
 
                 for dialect in applicable:
@@ -630,7 +645,7 @@ class ValidationSuiteChecks(unittest.TestCase):
                 compat = case.get("compatibility", "")
                 with self.subTest(file=path.name, case=case.get("description", i)):
                     try:
-                        dialect_applies(compat, 9999)
+                        _parse_compatibility(compat)
                     except ValueError as e:
                         self.fail(str(e))
 
@@ -638,10 +653,10 @@ class ValidationSuiteChecks(unittest.TestCase):
         for path in self.test_files:
             for case in load_cases(path):
                 compat = case.get("compatibility", "")
-                if compat == "9999":
+                matches = applicable_dialects(compat)
+                if matches is None:
                     continue
                 with self.subTest(file=path.name, case=case.get("description")):
-                    matches = [d for d in DIALECT_ORDER if dialect_applies(compat, int(d))]
                     self.assertTrue(
                         matches,
                         f"compatibility={compat!r} matches no dialect — "
@@ -716,10 +731,8 @@ class ValidationSuiteChecks(unittest.TestCase):
             total_cases += len(cases)
             coverage = {d: 0 for d in DIALECT_ORDER}
             for case in cases:
-                compat = case.get("compatibility", "")
-                for d in DIALECT_ORDER:
-                    if dialect_applies(compat, int(d)):
-                        coverage[d] += 1
+                for d in applicable_dialects(case.get("compatibility")) or ():
+                    coverage[d] += 1
             print(f"\n  {path.name}: {len(cases)} case(s)")
             print(f"    Coverage by dialect: {coverage}")
         print(f"\n  Total cases checked: {total_cases}")
