@@ -79,14 +79,15 @@ def check_cli(root):
     print("\n".join(line for line in errors.splitlines() if line.startswith(("FAIL:", "AssertionError:"))))
     print(summary.strip())
 
-    fixture(tests, "later.json", invalid)
-    summary, errors = run(new, expected=1)
+    fixture(tests, "mixed.json", bad, typo, invalid)
+    summary, errors = run(new, "mixed.json", expected=1)
     assert "FAILED (failures=3)" in errors, errors
     assert "Schema is invalid under release 2020" in errors, errors
-    assert "later.json" in errors and "minLenght" in errors, errors
+    assert "mixed.json" in errors and "minLenght" in errors, errors
     assert "Total cases checked: 3" in summary, summary
 
     fixture(tests, "a.json", bad)
+    fixture(tests, "later.json", invalid)
     fixture(tests, "mixed.json", typo)
     summary, errors = run(new, expected=1)
     assert "FAILED (failures=3)" in errors, errors
@@ -98,12 +99,13 @@ def check_cli(root):
     fixture(tests, "future.json", case("future", "9999", {"type": 42}))
     summary, errors = run(new, "future.json")
     assert "OK" in errors and "Total cases checked: 1" in summary, errors
-    fixture(tests, "empty.json", case("no matches", "=9999", {}))
+    fixture(tests, "empty.json", bad, case("no matches", "=9999", {}))
     summary, errors = run(new, "empty.json", expected=1)
-    assert "matches no dialect" in errors and "FAILED (failures=1)" in errors, errors
+    assert "matches no dialect" in errors and "FAILED (failures=2)" in errors, errors
+    assert "out of order" in errors and "Total cases checked: 2" in summary, errors
     print("The future marker remains exempt. A valid empty selection still fails.")
 
-    for value in ("4,4", "5", "xyz", 7, ["3"]):
+    for value in ("4,4", "4,<=4", "=3,7,7", "<=201", "202", "xyz", 7, ["3"]):
         fixture(tests, "bad.json", case("invalid constraint", value, {}), typo)
         summary, errors = run(new, "bad.json", expected=1)
         assert "ERROR:" not in errors and "minLenght" in errors, errors
